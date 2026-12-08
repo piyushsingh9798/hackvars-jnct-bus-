@@ -1,0 +1,691 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JNCT Transit — Real-Time Fleet &amp; Route Telemetry</title>
+  <meta name="description" content="Live JNCT campus bus GPS, driver dispatch, route timetables, and nearby stops." />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="JNCT Transit — Live Fleet &amp; Route Telemetry" />
+  <meta property="og:description" content="Track live bus GPS, driver dispatch, stoppage arrival times, and nearby stops." />
+  <meta name="theme-color" content="#ffffff" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Precision Sticky Top Navigation -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M8 6v6"/><path d="M15 6v6"/><path d="M2 12h19.6"/>
+              <path d="M18 18h3s.5-1.7.8-2.8c.1-.4.2-.8.2-1.2 0-.4-.1-.8-.2-1.2l-1.4-5C20.1 6.8 19.1 6 18 6H4a2 2 0 0 0-2 2v10h3"/>
+              <circle cx="7" cy="18" r="2"/><path d="M9 18h5"/><circle cx="16" cy="18" r="2"/>
+            </svg>
+          </div>
+          <span class="brand-title">JNCT Transit</span>
+          <span class="env-tag">LIVE FLEET</span>
+        </div>
+
+        <nav class="nav-tabs" role="tablist">
+          <button class="tab-btn active" data-tab="busmap" role="tab" aria-selected="true">Live Map</button>
+          <button class="tab-btn" data-tab="drivers" role="tab" aria-selected="false">Timetable &amp; Fleet</button>
+          <button class="tab-btn" data-tab="customize" role="tab" aria-selected="false">Manage</button>
+        </nav>
+      </div>
+
+      <div class="topbar-right">
+        <div class="dir-segmented" role="group" aria-label="Trip Direction">
+          <button class="dir-btn active" data-direction="to_campus" type="button">To Campus</button>
+          <button class="dir-btn" data-direction="to_city" type="button">Return Trip</button>
+        </div>
+        <span class="status-pill" id="liveStreamBadge" title="Real-time server push">Live Sync</span>
+        <span class="status-pill" id="studentGpsBadge">GPS Off</span>
+        <button id="toggleStudentGpsBtn" class="btn btn-dark" type="button">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg>
+          <span>Use My GPS</span>
+        </button>
+        <button id="openDriverCockpitBtn" class="btn btn-outline" type="button">Driver Mode</button>
+        <button id="shareWhatsappBtn" class="btn btn-outline" type="button">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.59 13.51 6.83 3.98m-.01-10.98-6.82 3.98"/></svg>
+          <span>Share</span>
+        </button>
+
+        <div class="more-menu-wrap">
+          <button id="moreMenuBtn" class="btn btn-outline btn-icon-only" type="button" aria-label="Options">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+          </button>
+          <div id="moreMenuDropdown" class="more-dropdown hidden">
+            <button id="simStudentGpsBtn" class="dropdown-item" type="button">Set Demo Pin (MP Nagar)</button>
+            <button id="driverDrawerToggleBtn" class="dropdown-item" type="button">Toggle Driver Dispatch Bar</button>
+            <button id="adminLockBtn" class="dropdown-item" type="button"><span id="adminLockText">Lock Routes (PIN)</span></button>
+            <button id="geminiConfigBtn" class="dropdown-item" type="button">
+              <span class="status-dot" id="geminiStatusDot"></span>
+              <span id="geminiStatusText">Assistant API Key</span>
+            </button>
+            <div class="dropdown-divider"></div>
+            <button id="resetDemoBtn" class="dropdown-item danger-text" type="button">Reset Default Fleet</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="workspace-single" id="mainWorkspace">
+      <!-- TAB 1: FULL-HEIGHT SPLIT TRANSIT CONSOLE -->
+      <div id="tab-busmap" class="tab-content active">
+        <div class="console-grid">
+          <!-- Left Precision Rail: Stops, Stores & Driver Dispatch -->
+          <aside class="left-rail">
+            <div class="rail-header">
+              <div class="rail-segmented" role="tablist">
+                <button class="rail-seg-btn active" data-rail="stops" type="button">Nearest Stops</button>
+                <button class="rail-seg-btn" data-rail="stores" type="button">Nearby Stores</button>
+              </div>
+              <p class="rail-caption" id="studentGpsCoords">Relative to JNCT Campus</p>
+            </div>
+
+            <div id="railStopsView" class="rail-scroll">
+              <div id="nearbyStopsGrid" class="rail-list"></div>
+            </div>
+
+            <div id="railStoresView" class="rail-scroll hidden">
+              <div id="nearbyPlacesGrid" class="rail-list"></div>
+            </div>
+
+            <!-- Compact Driver Dispatch Dock at Bottom of Left Rail -->
+            <div class="driver-dock" id="driverConsoleBar">
+              <div class="driver-dock-top">
+                <span class="dock-title">Driver GPS Dispatch</span>
+                <span class="status-pill" id="driverGpsBadge">Off</span>
+              </div>
+              <div class="driver-dock-row">
+                <select id="driverBusSelect" class="compact-select" aria-label="Select bus"></select>
+                <select id="driverCrowdSelect" class="compact-select" aria-label="Crowd status">
+                  <option value="Seats Available">Seats Available</option>
+                  <option value="Filling Fast">Filling Fast</option>
+                  <option value="Standing Only">Standing Only</option>
+                  <option value="Bus Full">Bus Full</option>
+                </select>
+              </div>
+              <div class="driver-dock-actions">
+                <button id="toggleDriverGpsBtn" class="btn btn-emerald btn-xs" type="button">Start Driver GPS</button>
+                <button id="copyDriverLinkBtn" class="btn btn-outline btn-xs" type="button">Copy Link</button>
+                <button id="quickAddBusBtn" class="btn btn-outline btn-xs" type="button">+ Bus</button>
+              </div>
+              <p class="dock-meta" id="driverGpsInfo">Open Driver Link on driver's phone to stream live location.</p>
+            </div>
+          </aside>
+
+          <!-- Right Fluid Map Stage -->
+          <section class="map-stage">
+            <div id="incidentAlertBanner" class="incident-banner hidden" role="status">
+              <div class="incident-banner-main">
+                <span class="incident-dot" aria-hidden="true"></span>
+                <span id="incidentBannerText">Route incident reported</span>
+              </div>
+              <div class="incident-banner-actions">
+                <button id="findAlternateBtn" class="btn btn-dark btn-xs" type="button">Find Alternate Bus</button>
+                <button id="askAiAlternateBtn" class="btn btn-outline btn-xs" type="button">Ask AI</button>
+              </div>
+            </div>
+            <div class="real-map-wrapper">
+              <!-- Floating Search Bar -->
+              <div class="floating-search-wrap">
+                <div class="map-search-pill">
+                  <svg class="search-svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                    <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+                  </svg>
+                  <input
+                    id="mapSearchInput"
+                    type="text"
+                    placeholder="Search bus, driver, stop or store..."
+                    autocomplete="off"
+                  />
+                  <button id="mapSearchBtn" class="search-go-btn" type="button">Search</button>
+                </div>
+              </div>
+
+              <!-- Floating Map Controls Top-Right -->
+              <div class="floating-controls-tr">
+                <select id="mapLayerSelect" class="float-control" aria-label="Map layer">
+                  <option value="street">Street</option>
+                  <option value="satellite">Satellite</option>
+                </select>
+                <button id="autoDriveBtn" class="float-control" type="button">Simulate Move</button>
+                <button id="expandMapBtn" class="float-control" type="button">Expand</button>
+              </div>
+
+              <div id="leafletMap" class="leaflet-map-box" aria-label="JNCT Live Fleet Map"></div>
+
+              <!-- Floating Bottom-Left Live Telemetry Bar -->
+              <div id="mapFloatingStatus" class="map-floating-pill">Initializing telemetry...</div>
+
+              <!-- Floating Bottom-Right Recenter -->
+              <button id="recenterGpsBtn" class="map-recenter-btn" type="button" title="Center map">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg>
+              </button>
+            </div>
+
+            <!-- Minimalist Route Filter Toolbar -->
+            <div class="map-filter-strip">
+              <div class="filter-group" id="mapRouteFilters"></div>
+              <div class="filter-group">
+                <label class="check-pill"><input type="checkbox" id="showStoresToggle" checked /> Stores</label>
+                <button id="followBusBtn" class="filter-chip" type="button">Follow Bus</button>
+                <select id="mapClickMode" class="mini-select" aria-label="Map click mode">
+                  <option value="inspect">Click: Inspect</option>
+                  <option value="add_stop">Click: Drop Stop</option>
+                  <option value="add_store">Click: Drop Store</option>
+                  <option value="move_bus">Click: Move Bus</option>
+                </select>
+              </div>
+            </div>
+
+            <div id="alertWatcherBar" class="alert-watcher-bar hidden">
+              <span id="alertWatcherText">Arrival alert active</span>
+              <button id="clearAlertBtn" class="btn btn-outline btn-xs" type="button">Dismiss</button>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <!-- TAB 2: TIMETABLE & FLEET -->
+      <div id="tab-drivers" class="tab-content">
+        <div class="timings-summary-grid" id="timingsSummaryStrip">
+          <div class="stat-tile">
+            <span class="stat-label">Active Fleet</span>
+            <strong class="stat-num" id="statTotalBuses">--</strong>
+          </div>
+          <div class="stat-tile">
+            <span class="stat-label">Assigned Drivers</span>
+            <strong class="stat-num" id="statTotalDrivers">--</strong>
+          </div>
+          <div class="stat-tile">
+            <span class="stat-label">Next Arrival</span>
+            <strong class="stat-num" id="statNextEta">--</strong>
+          </div>
+          <div class="stat-tile">
+            <span class="stat-label">Phone GPS Streams</span>
+            <strong class="stat-num" id="statLiveGps">--</strong>
+          </div>
+        </div>
+
+        <div class="surface-card" style="margin-top: 12px;">
+          <div class="card-head">
+            <div>
+              <h3>Fleet Timetable &amp; Driver Roster</h3>
+              <p class="card-sub">Live schedules, shift drivers, seat loads, and cumulative stop ETAs</p>
+            </div>
+            <div class="timings-toolbar">
+              <input
+                id="timingsSearchInput"
+                class="field-input timings-search"
+                type="search"
+                placeholder="Filter by route, driver, or stop..."
+              />
+              <div class="scenario-inline" role="group" aria-label="Traffic Mode">
+                <button class="scenario-btn active" data-scenario="normal">Normal</button>
+                <button class="scenario-btn" data-scenario="morning_rush">Rush</button>
+                <button class="scenario-btn" data-scenario="evening_return">Evening</button>
+              </div>
+            </div>
+          </div>
+          <div id="busRosterGrid" class="bus-roster-grid"></div>
+        </div>
+      </div>
+
+      <!-- TAB 3: MASTER-DETAIL FLEET MANAGEMENT -->
+      <div id="tab-customize" class="tab-content">
+        <div class="manage-master-detail">
+          <!-- Master Left Sidebar: Bus Selector -->
+          <aside class="surface-card manage-sidebar">
+            <div class="card-head" style="margin-bottom: 10px;">
+              <div>
+                <h4>Fleet Routes</h4>
+                <p class="card-sub">Select a bus to configure</p>
+              </div>
+              <button id="newBusModeBtn" class="btn btn-dark btn-xs" type="button">+ New Bus</button>
+            </div>
+            <div id="manageBusSelectorGrid" class="manage-fleet-list"></div>
+          </aside>
+
+          <!-- Detail Right Area: Clean Editor -->
+          <div class="manage-detail-col">
+            <div class="split-subgrid">
+              <div class="stack-col">
+                <form id="busCustomizeForm" class="surface-card form-card">
+                  <div class="card-head" style="margin-bottom: 6px;">
+                    <h4 id="busFormHeading">Edit Bus &amp; Schedule</h4>
+                    <button id="deleteSelectedBusBtn" class="mini-link-btn danger" type="button">Delete Bus</button>
+                  </div>
+                  <div class="form-grid-2">
+                    <div>
+                      <label class="field-label" for="custRouteCode">Bus Code</label>
+                      <input id="custRouteCode" class="field-input mono-input" type="text" placeholder="JNCT-11" required />
+                    </div>
+                    <div>
+                      <label class="field-label" for="custRouteColor">Route Color</label>
+                      <input id="custRouteColor" class="field-input color-input" type="color" value="#111827" />
+                    </div>
+                  </div>
+                  <label class="field-label" for="custRouteName">Route Name</label>
+                  <input id="custRouteName" class="field-input" type="text" placeholder="e.g., JNCT ↔ New Market" required />
+
+                  <div class="form-grid-2">
+                    <div>
+                      <label class="field-label" for="custDriverName">Primary Driver</label>
+                      <input id="custDriverName" class="field-input" type="text" placeholder="Ramesh Yadav" required />
+                    </div>
+                    <div>
+                      <label class="field-label" for="custDriverPhone">Phone</label>
+                      <input id="custDriverPhone" class="field-input mono-input" type="text" placeholder="+91-98260-55001" />
+                    </div>
+                  </div>
+
+                  <div class="form-grid-2">
+                    <div>
+                      <label class="field-label" for="custDepTime">First Departure</label>
+                      <input id="custDepTime" class="field-input mono-input" type="text" value="08:00 AM" />
+                    </div>
+                    <div>
+                      <label class="field-label" for="custFreqMins">Frequency (min)</label>
+                      <input id="custFreqMins" class="field-input mono-input" type="number" min="5" max="120" value="30" />
+                    </div>
+                  </div>
+
+                  <div class="form-grid-3">
+                    <div>
+                      <label class="field-label" for="custBusBay">Bay</label>
+                      <input id="custBusBay" class="field-input" type="text" value="Bay 1 · Main Gate" />
+                    </div>
+                    <div>
+                      <label class="field-label" for="custBusSpeed">Speed (km/h)</label>
+                      <input id="custBusSpeed" class="field-input mono-input" type="number" min="8" max="90" value="30" />
+                    </div>
+                    <div>
+                      <label class="field-label" for="custBusSeats">Free Seats</label>
+                      <input id="custBusSeats" class="field-input mono-input" type="number" min="0" max="80" value="24" />
+                    </div>
+                  </div>
+
+                  <div class="form-grid-2">
+                    <div>
+                      <label class="field-label" for="custBusLat">Latitude</label>
+                      <input id="custBusLat" class="field-input mono-input" type="number" step="0.00001" placeholder="23.26200" />
+                    </div>
+                    <div>
+                      <label class="field-label" for="custBusLng">Longitude</label>
+                      <input id="custBusLng" class="field-input mono-input" type="number" step="0.00001" placeholder="77.44500" />
+                    </div>
+                  </div>
+
+                  <div class="form-actions-row">
+                    <button class="btn btn-dark" type="submit">Save Changes</button>
+                    <button id="useGpsForBusBtn" class="btn btn-outline" type="button">Use My GPS</button>
+                    <button id="resetBusFormBtn" class="btn btn-outline" type="button">Clear</button>
+                  </div>
+                </form>
+
+                <!-- Shift Drivers Card -->
+                <div class="surface-card form-card" id="busDriversManagerCard">
+                  <div class="card-head" style="margin-bottom: 8px;">
+                    <div>
+                      <h4 id="driversManagerHeading">Shift Drivers</h4>
+                      <p class="card-sub">Assign backup drivers or switch who is on duty</p>
+                    </div>
+                  </div>
+                  <div id="busDriversList" class="stoppages-manage-list" style="margin-bottom: 10px;"></div>
+
+                  <form id="addExtraDriverForm" class="extra-driver-box">
+                    <div class="form-grid-3">
+                      <input id="extraDriverName" class="field-input" type="text" placeholder="Driver Name" required />
+                      <input id="extraDriverPhone" class="field-input mono-input" type="text" placeholder="+91-98xxx-xxxxx" required />
+                      <select id="extraDriverShift" class="field-input">
+                        <option value="Afternoon Shift">Afternoon Shift</option>
+                        <option value="Morning Shift">Morning Shift</option>
+                        <option value="Evening Relief">Evening Relief</option>
+                        <option value="Standby Driver">Standby Driver</option>
+                      </select>
+                    </div>
+                    <div class="form-actions-row" style="margin-top: 8px;">
+                      <button class="btn btn-dark btn-xs" type="submit">+ Add Shift Driver</button>
+                      <label class="check-pill" style="font-size:11.5px;">
+                        <input type="checkbox" id="extraDriverMakeActive" /> Set On Duty
+                      </label>
+                    </div>
+                  </form>
+                </div>
+              </div>
+
+              <div class="stack-col">
+                <form id="stoppageForm" class="surface-card form-card">
+                  <h4>Route Stoppage</h4>
+                  <input id="stopEditId" type="hidden" />
+                  <div class="form-grid-2">
+                    <div>
+                      <label class="field-label" for="stopRouteSelect">Route</label>
+                      <select id="stopRouteSelect" class="field-input" required></select>
+                    </div>
+                    <div>
+                      <label class="field-label" for="stopOrderInput">Order</label>
+                      <input id="stopOrderInput" class="field-input mono-input" type="number" min="1" max="30" value="1" required />
+                    </div>
+                  </div>
+
+                  <label class="field-label" for="stopNameInput">Stop Name</label>
+                  <input id="stopNameInput" class="field-input" type="text" placeholder="e.g., Indrapuri Sector C" required />
+
+                  <label class="field-label" for="stopLandmarkInput">Landmark</label>
+                  <input id="stopLandmarkInput" class="field-input" type="text" placeholder="Near Main Crossing" />
+
+                  <div class="form-grid-2">
+                    <div>
+                      <label class="field-label" for="stopLatInput">Latitude</label>
+                      <input id="stopLatInput" class="field-input mono-input" type="number" step="0.00001" value="23.25500" required />
+                    </div>
+                    <div>
+                      <label class="field-label" for="stopLngInput">Longitude</label>
+                      <input id="stopLngInput" class="field-input mono-input" type="number" step="0.00001" value="77.45000" required />
+                    </div>
+                  </div>
+
+                  <div class="form-actions-row">
+                    <button class="btn btn-dark" type="submit">Save Stoppage</button>
+                    <button id="useGpsForStopBtn" class="btn btn-outline" type="button">Use My GPS</button>
+                    <button id="pickOnMapBtn" class="btn btn-outline" type="button">Pick on Map</button>
+                    <button id="resetStopFormBtn" class="btn btn-outline" type="button">Clear</button>
+                  </div>
+                </form>
+
+                <div class="surface-card">
+                  <div class="card-head">
+                    <div>
+                      <h4 id="manageStopsTitle">Route Stoppages</h4>
+                      <p class="card-sub">Ordered stops along selected route</p>
+                    </div>
+                    <label class="check-pill" style="font-size:11.5px;">
+                      <input type="checkbox" id="showAllStopsToggle" /> All routes
+                    </label>
+                  </div>
+                  <div id="customStoppagesList" class="stoppages-manage-list"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Nearby Stores Configuration -->
+            <div class="split-subgrid" style="margin-top: 14px;">
+              <form id="placeForm" class="surface-card form-card">
+                <h4>Nearby Store / Landmark</h4>
+                <input id="placeEditId" type="hidden" />
+                <div class="form-grid-2">
+                  <div>
+                    <label class="field-label" for="placeNameInput">Name</label>
+                    <input id="placeNameInput" class="field-input" type="text" placeholder="e.g., New Market Medical" required />
+                  </div>
+                  <div>
+                    <label class="field-label" for="placeCatSelect">Category</label>
+                    <select id="placeCatSelect" class="field-input">
+                      <option value="store">General Store</option>
+                      <option value="medical">Medical / Pharmacy</option>
+                      <option value="food">Food / Cafe</option>
+                      <option value="fuel">Fuel / ATM</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="form-grid-2">
+                  <div>
+                    <label class="field-label" for="placeHoursInput">Hours</label>
+                    <input id="placeHoursInput" class="field-input" type="text" value="08:00 AM - 10:00 PM" />
+                  </div>
+                  <div>
+                    <label class="field-label" for="placeNotesInput">Notes</label>
+                    <input id="placeNotesInput" class="field-input" type="text" placeholder="Snacks, photocopy..." />
+                  </div>
+                </div>
+                <div class="form-grid-2">
+                  <div>
+                    <label class="field-label" for="placeLatInput">Latitude</label>
+                    <input id="placeLatInput" class="field-input mono-input" type="number" step="0.00001" value="23.26500" required />
+                  </div>
+                  <div>
+                    <label class="field-label" for="placeLngInput">Longitude</label>
+                    <input id="placeLngInput" class="field-input mono-input" type="number" step="0.00001" value="77.45500" required />
+                  </div>
+                </div>
+                <div class="form-actions-row">
+                  <button class="btn btn-dark" type="submit">Save Store</button>
+                  <button id="useGpsForPlaceBtn" class="btn btn-outline" type="button">Use My GPS</button>
+                  <button id="pickStoreOnMapBtn" class="btn btn-outline" type="button">Pick on Map</button>
+                </div>
+              </form>
+
+              <div class="surface-card">
+                <div class="card-head">
+                  <div>
+                    <h4>Configured Stores &amp; Landmarks</h4>
+                    <p class="card-sub">Map POIs shown around routes</p>
+                  </div>
+                </div>
+                <div id="customPlacesList" class="stoppages-manage-list"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Clean Floating Transit Help Button & Popover -->
+  <button id="helpFabBtn" class="help-fab" type="button" aria-label="Open Transit Help">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+    </svg>
+    <span>Transit Help</span>
+  </button>
+
+  <aside id="helpPopover" class="help-popover hidden" aria-label="Transit Help">
+    <div class="assistant-header">
+      <div>
+        <h2>Transit Help</h2>
+        <p class="card-sub">Ask schedules, drivers, or nearest stops</p>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;">
+        <span class="subtle-status" id="assistantModeBadge">Live</span>
+        <button id="closeHelpBtn" class="icon-btn" type="button" aria-label="Close">✕</button>
+      </div>
+    </div>
+
+    <div class="prompt-chips">
+      <button class="prompt-chip" data-prompt="Bus ka timing kya hai aur mujhe JNCT Campus kab tak pahucha degi?">
+        Timing &amp; Reach Time
+      </button>
+      <button class="prompt-chip" data-prompt="Mere aas paas kaunsi bus, stoppage aur store sabse paas hai?">
+        Nearest Bus &amp; Stores
+      </button>
+      <button class="prompt-chip" data-prompt="Kaunse bus me kaun driver baitha hai aur JNCT-01 kab pahuchegi?">
+        Drivers &amp; JNCT-01
+      </button>
+      <button class="prompt-chip" data-prompt="Koi bus delay ya breakdown hai kya? Alternate bus aur seat reserve option batao.">
+        Delays &amp; Alternates
+      </button>
+    </div>
+
+    <div id="chatMessages" class="chat-messages">
+      <div class="msg msg-assistant">
+        <div class="msg-body">
+          Ask in English or Hinglish — e.g., when a bus reaches your stop, who is driving, or when you will arrive at campus.
+        </div>
+      </div>
+    </div>
+
+    <form id="chatForm" class="chat-input-bar">
+      <button id="voiceMicBtn" class="mic-btn" type="button" title="Speak query" aria-label="Voice input">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>
+      </button>
+      <input
+        id="chatInput"
+        type="text"
+        placeholder="Ask timing, driver or stop..."
+        autocomplete="off"
+        required
+      />
+      <button id="chatSendBtn" class="btn btn-dark" type="submit">Send</button>
+    </form>
+  </aside>
+
+  <!-- Dedicated Driver-Only Mobile Cockpit Overlay -->
+  <div id="driverCockpitOverlay" class="driver-cockpit-overlay hidden" role="dialog" aria-modal="true" aria-label="Driver Telemetry Cockpit">
+    <div class="cockpit-shell">
+      <header class="cockpit-head">
+        <div>
+          <span class="env-tag">DRIVER TELEMETRY</span>
+          <h2>Driver Cockpit</h2>
+        </div>
+        <div class="cockpit-head-right">
+          <span class="status-pill" id="cockpitGpsBadge">GPS Off</span>
+          <button id="exitCockpitBtn" class="btn btn-outline btn-xs" type="button">Student View</button>
+        </div>
+      </header>
+
+      <div class="cockpit-card">
+        <label class="field-label" for="cockpitBusSelect">Assigned Bus &amp; Driver</label>
+        <div class="cockpit-bus-row">
+          <select id="cockpitBusSelect" class="field-input"></select>
+          <button id="cockpitCopyLinkBtn" class="btn btn-outline" type="button">Copy Driver Link</button>
+        </div>
+        <button id="cockpitToggleGpsBtn" class="btn btn-dark cockpit-gps-btn" type="button">Start Live GPS Broadcast</button>
+        <p class="dock-meta" id="cockpitGpsMeta">Tap Start to stream real-time GPS coordinates to all students.</p>
+      </div>
+
+      <div class="cockpit-stat-grid">
+        <div class="cockpit-stat-tile">
+          <span class="stat-label">Speed</span>
+          <strong class="stat-num" id="cockpitSpeed">0 km/h</strong>
+        </div>
+        <div class="cockpit-stat-tile">
+          <span class="stat-label">Next Stop</span>
+          <strong class="stat-num cockpit-stat-sm" id="cockpitNextStop">--</strong>
+        </div>
+        <div class="cockpit-stat-tile">
+          <span class="stat-label">GPS Accuracy</span>
+          <strong class="stat-num" id="cockpitAccuracy">--</strong>
+        </div>
+        <div class="cockpit-stat-tile">
+          <span class="stat-label">Waiting Passes</span>
+          <strong class="stat-num" id="cockpitWaitingPasses">0</strong>
+        </div>
+      </div>
+
+      <div class="cockpit-card">
+        <span class="field-label">1-Tap Crowd Load</span>
+        <div class="cockpit-pill-grid">
+          <button class="cockpit-pill-btn cockpit-crowd-btn" data-crowd="Seats Available" type="button">Seats Available</button>
+          <button class="cockpit-pill-btn cockpit-crowd-btn" data-crowd="Filling Fast" type="button">Filling Fast</button>
+          <button class="cockpit-pill-btn cockpit-crowd-btn" data-crowd="Standing Only" type="button">Standing Only</button>
+          <button class="cockpit-pill-btn cockpit-crowd-btn" data-crowd="Bus Full" type="button">Bus Full</button>
+        </div>
+      </div>
+
+      <div class="cockpit-card">
+        <span class="field-label">1-Tap Delay / Incident Broadcast</span>
+        <input id="cockpitIncidentNote" class="field-input" type="text" placeholder="Optional note (e.g. Heavy traffic at Lalghati)..." />
+        <div class="cockpit-pill-grid" style="margin-top: 8px;">
+          <button class="cockpit-pill-btn cockpit-incident-btn" data-status="On Time" data-delay="0" type="button">On Time</button>
+          <button class="cockpit-pill-btn cockpit-incident-btn" data-status="Delayed" data-delay="10" type="button">+10m Delay</button>
+          <button class="cockpit-pill-btn cockpit-incident-btn" data-status="Delayed" data-delay="20" type="button">+20m Delay</button>
+          <button class="cockpit-pill-btn cockpit-incident-btn danger-outline" data-status="Breakdown" data-delay="30" type="button">Breakdown</button>
+        </div>
+      </div>
+
+      <div class="cockpit-card">
+        <div class="modal-head" style="margin-bottom: 8px;">
+          <span class="field-label" style="margin:0;">Active Boarding Passes on This Bus</span>
+          <span class="kpi-badge" id="cockpitPassCountBadge">0 waiting</span>
+        </div>
+        <div id="cockpitPassList" class="stoppages-manage-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Digital Boarding Pass Modal -->
+  <div id="boardingModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="bpModalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="bpModalTitle">Digital Boarding Pass</h3>
+        <button id="closeBoardingModalBtn" class="icon-btn" type="button" aria-label="Close">✕</button>
+      </div>
+
+      <div id="boardingFormPane">
+        <p class="modal-desc" id="bpRouteSummary">Reserve 1 seat and generate an instant QR pass.</p>
+        <label class="field-label" for="bpStudentNameInput">Student Name / Roll No.</label>
+        <input id="bpStudentNameInput" class="field-input" type="text" placeholder="e.g. Aarav · CS-204" value="JNCT Student" />
+        <label class="field-label" for="bpStopSelect">Boarding Stop</label>
+        <input id="bpStopSelect" class="field-input" type="text" readonly />
+        <div class="modal-actions">
+          <button id="cancelBoardingFormBtn" class="btn btn-outline" type="button">Cancel</button>
+          <button id="confirmBoardingBtn" class="btn btn-dark" type="button">Confirm Seat Pass</button>
+        </div>
+      </div>
+
+      <div id="boardingTicketPane" class="hidden">
+        <div class="bp-ticket-card">
+          <div class="bp-ticket-top">
+            <div>
+              <span class="bp-kicker">VERIFIED BOARDING PASS</span>
+              <strong class="bp-code" id="bpTicketCode">BP-00000</strong>
+            </div>
+            <span class="kpi-badge badge-good" id="bpTicketStatus">CONFIRMED</span>
+          </div>
+          <div class="bp-qr-row">
+            <div id="bpQrBox" class="bp-qr-wrap" aria-label="Boarding Pass QR Code"></div>
+            <div class="bp-meta-col">
+              <div><span>Route</span><strong id="bpTicketRoute">JNCT-01</strong></div>
+              <div><span>Stop</span><strong id="bpTicketStop">MP Nagar</strong></div>
+              <div><span>Student</span><strong id="bpTicketStudent">JNCT Student</strong></div>
+              <div><span>Reach ETA</span><strong id="bpTicketEta">--</strong></div>
+            </div>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button id="cancelBoardingBtn" class="btn btn-outline danger-text" type="button">Cancel Pass</button>
+          <button id="doneBoardingBtn" class="btn btn-dark" type="button">Done</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- API Key Modal -->
+  <div id="geminiModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="modalTitle">Transit Assistant API Key</h3>
+        <button id="closeModalBtn" class="icon-btn" type="button" aria-label="Close">✕</button>
+      </div>
+      <p class="modal-desc">
+        Optional: Add a Google Gemini API key for this browser session, or configure <code>GEMINI_API_KEY</code> in <code>.env</code>.
+      </p>
+      <label class="field-label" for="apiKeyInput">Gemini API Key</label>
+      <input id="apiKeyInput" class="field-input mono-input" type="password" placeholder="AIza..." />
+
+      <label class="field-label" for="modelInput">Model</label>
+      <input id="modelInput" class="field-input mono-input" type="text" value="gemini-2.5-flash" />
+
+      <div class="modal-actions">
+        <button id="clearKeyBtn" class="btn btn-outline" type="button">Use Built-in Engine</button>
+        <button id="saveKeyBtn" class="btn btn-dark" type="button">Save Key</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="/app.js"></script>
+</body>
+</html>
